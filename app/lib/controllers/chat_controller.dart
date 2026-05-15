@@ -118,6 +118,13 @@ class ChatController extends GetxController {
     showUndoCard.value = false;
   }
 
+  void startNewConversation() {
+    currentConversationId.value = null;
+    messages.clear();
+    latestScreenshot.value = null;
+    showUndoCard.value = false;
+  }
+
   Future<void> fetchScreenshot() async {
     try {
       final shot = await backendService.getScreenshot();

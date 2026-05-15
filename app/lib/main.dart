@@ -34,6 +34,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late final PageController _pageCtrl;
+  int _currentPage = 1;
   Timer? _refreshTimer;
 
   @override
@@ -50,6 +51,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _onPageChanged(int page) {
+    if (!mounted) return;
+    setState(() => _currentPage = page);
     if (page == 0) {
       _startRefresh();
     } else {
@@ -58,12 +61,18 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _startRefresh() {
-    final ctrl = Get.find<ChatController>();
-    ctrl.fetchScreenshot();
+    final chatCtrl = Get.find<ChatController>();
+    chatCtrl.fetchScreenshot(); // 切到预览页时立即刷一次
     _refreshTimer?.cancel();
-    _refreshTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      ctrl.fetchScreenshot();
-    });
+    _refreshTimer = null;
+
+    final interval = Get.find<SettingsController>().settings.value.screenshotRefreshInterval;
+    if (interval != null) {
+      final ms = (interval * 1000).round().clamp(100, 0x7FFFFFFF);
+      _refreshTimer = Timer.periodic(Duration(milliseconds: ms), (_) {
+        chatCtrl.fetchScreenshot();
+      });
+    }
   }
 
   void _stopRefresh() {
@@ -77,9 +86,13 @@ class _HomePageState extends State<HomePage> {
       body: PageView(
         controller: _pageCtrl,
         onPageChanged: _onPageChanged,
-        children: const [
-          PreviewPage(), // Page 0 — 截图预览
-          ChatPage(),    // Page 1 — 对话（默认）
+        // 预览页禁止手势翻页，防止操作截图时误触返回
+        physics: _currentPage == 0
+            ? const NeverScrollableScrollPhysics()
+            : null,
+        children: [
+          PreviewPage(pageController: _pageCtrl), // Page 0 — 截图预览
+          const ChatPage(),                        // Page 1 — 对话（默认）
         ],
       ),
     );

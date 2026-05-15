@@ -26,7 +26,10 @@ class ChatPage extends StatelessWidget {
       inputCtrl.clear();
     }
 
-    return Scaffold(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Scaffold(
       appBar: AppBar(
         title: Obx(() {
           final title = ctrl.conversations.isNotEmpty
@@ -35,6 +38,11 @@ class ChatPage extends StatelessWidget {
           return Text(title as String, overflow: TextOverflow.ellipsis);
         }),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.add_comment_outlined),
+            tooltip: '新对话',
+            onPressed: () => ctrl.startNewConversation(),
+          ),
           Obx(() {
             final conversations = ctrl.conversations.toList();
             return PopupMenuButton<String>(
@@ -133,6 +141,6 @@ class ChatPage extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 }

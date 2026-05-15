@@ -7,6 +7,7 @@ import { authMiddleware } from './middleware/auth';
 import * as automatorService from './automator';
 import screenshotRouter from './routes/screenshot';
 import clickRouter from './routes/click';
+import swipeRouter from './routes/swipe';
 import chatRouter from './routes/chat';
 import conversationsRouter from './routes/conversations';
 import historyRouter from './routes/history';
@@ -45,6 +46,7 @@ app.get('/health', (_req, res) => {
 app.use(authMiddleware);
 app.use('/screenshot', screenshotRouter);
 app.use('/click', clickRouter);
+app.use('/swipe', swipeRouter);
 app.use('/chat', chatRouter);
 app.use('/conversations', conversationsRouter);
 app.use('/history', historyRouter);
