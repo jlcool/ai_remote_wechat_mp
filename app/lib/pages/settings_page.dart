@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../controllers/settings_controller.dart';
+import '../services/remote_service.dart';
 import '../models/settings.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -11,50 +12,26 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  final ctrl = Get.find<SettingsController>();
+  final _ctrl   = Get.find<SettingsController>();
+  final _remote = Get.find<RemoteService>();
   late final TextEditingController _urlCtrl;
-  late final TextEditingController _keyCtrl;
-  late final TextEditingController _modelCtrl;
-  late final TextEditingController _intervalCtrl;
-  String _provider = 'claude';
-  bool _autoRefresh = true;
 
   @override
   void initState() {
     super.initState();
-    final s = ctrl.settings.value;
-    _urlCtrl      = TextEditingController(text: s.backendUrl);
-    _keyCtrl      = TextEditingController(text: s.apiKey);
-    _modelCtrl    = TextEditingController(text: s.aiModel);
-    _provider     = s.aiProvider;
-    _autoRefresh  = s.screenshotRefreshInterval != null;
-    _intervalCtrl = TextEditingController(
-      text: (s.screenshotRefreshInterval ?? 2.0).toString(),
+    _urlCtrl = TextEditingController(
+      text: _ctrl.settings.value.remoteUrl,
     );
   }
 
   @override
   void dispose() {
     _urlCtrl.dispose();
-    _keyCtrl.dispose();
-    _modelCtrl.dispose();
-    _intervalCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    double? interval;
-    if (_autoRefresh) {
-      final v = double.tryParse(_intervalCtrl.text.trim());
-      interval = (v != null && v >= 0.1) ? v : 2.0;
-    }
-    await ctrl.save(AppSettings(
-      backendUrl: _urlCtrl.text.trim(),
-      apiKey:     _keyCtrl.text.trim(),
-      aiProvider: _provider,
-      aiModel:    _modelCtrl.text.trim(),
-      screenshotRefreshInterval: interval,
-    ));
+    await _ctrl.save(AppSettings(remoteUrl: _urlCtrl.text.trim()));
     Get.back();
   }
 
@@ -68,52 +45,48 @@ class _SettingsPageState extends State<SettingsPage> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // ── 连接状态 ─────────────────────────────────
+            Obx(() {
+              final connected = _remote.isConnected.value;
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  radius: 6,
+                  backgroundColor:
+                      connected ? Colors.green : Colors.grey,
+                ),
+                title: Text(connected ? '已连接' : '未连接'),
+                subtitle: Text(_ctrl.settings.value.remoteUrl.isEmpty
+                    ? '未配置服务地址'
+                    : _ctrl.settings.value.remoteUrl),
+              );
+            }),
+
+            const Divider(),
+            const SizedBox(height: 8),
+
+            // ── Remote URL ───────────────────────────────
             TextField(
               controller: _urlCtrl,
-              decoration: const InputDecoration(labelText: 'Backend URL'),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _keyCtrl,
-              decoration: const InputDecoration(labelText: 'API Key'),
-              obscureText: true,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: _provider,
-              decoration: const InputDecoration(labelText: 'AI 提供商'),
-              items: const [
-                DropdownMenuItem(value: 'claude', child: Text('Claude')),
-                DropdownMenuItem(value: 'openai', child: Text('OpenAI')),
-              ],
-              onChanged: (v) => setState(() => _provider = v!),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _modelCtrl,
-              decoration: const InputDecoration(labelText: '模型'),
-            ),
-            const SizedBox(height: 24),
-            const Divider(),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('自动刷新截图'),
-              subtitle: const Text('关闭后仅在右滑打开截图页时刷新一次'),
-              value: _autoRefresh,
-              onChanged: (v) => setState(() => _autoRefresh = v),
-            ),
-            if (_autoRefresh) ...[
-              const SizedBox(height: 8),
-              TextField(
-                controller: _intervalCtrl,
-                decoration: const InputDecoration(
-                  labelText: '刷新间隔',
-                  suffixText: '秒',
-                  helperText: '最小 0.1 秒',
-                ),
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Remote URL',
+                hintText: 'ws://192.168.x.x:8765',
+                helperText: '服务端启动后控制台会打印局域网地址',
               ),
-            ],
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+            ),
+
+            const SizedBox(height: 8),
+            Text(
+              '此地址同时用于：实时截图推流 · AI 对话 · 鼠标控制\n'
+              'AI 模型 / 项目路径在服务端 config.json 中配置',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: Colors.grey),
+            ),
+
             const SizedBox(height: 32),
             FilledButton(onPressed: _save, child: const Text('保存')),
           ],

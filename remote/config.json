@@ -1,0 +1,13 @@
+{
+  "region": [
+    518,
+    618,
+    943,
+    1154
+  ],
+  "apiKey": "abc",
+  "projectPath": "/Users/liangjiang/project/lifegps_app",
+  "aiProvider": "claude",
+  "aiModel": "claude-opus-4-7",
+  "openaiApiKey": ""
+}

@@ -26,4 +26,22 @@ class Message {
   }
 
   bool get isUser => role == 'user';
+
+  Message copyWith({
+    String? id,
+    String? role,
+    String? content,
+    String? screenshotBase64,
+    String? turnId,
+    DateTime? createdAt,
+  }) {
+    return Message(
+      id: id ?? this.id,
+      role: role ?? this.role,
+      content: content ?? this.content,
+      screenshotBase64: screenshotBase64 ?? this.screenshotBase64,
+      turnId: turnId ?? this.turnId,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
 }

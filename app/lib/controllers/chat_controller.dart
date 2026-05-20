@@ -1,86 +1,141 @@
 import 'package:get/get.dart';
 import '../models/message.dart';
-import '../services/backend_service.dart';
+import '../services/remote_service.dart';
 
 class ChatController extends GetxController {
-  final backendService = Get.find<BackendService>();
+  static const int _pageSize = 20;
 
-  final messages = <Message>[].obs;
-  final isLoading = false.obs;
+  final _remote = Get.find<RemoteService>();
+
+  final messages              = <Message>[].obs;
+  final isLoading             = false.obs;
   final currentConversationId = RxnString();
-  final latestScreenshot = RxnString();
+  final latestScreenshot      = RxnString(); // 来自 AI 回复中的截图
 
-  // Conversation list
-  final conversations = <Map<String, dynamic>>[].obs;
+  final conversations         = <Map<String, dynamic>>[].obs;
+  final hasMoreConversations  = false.obs;
+  final isLoadingConversations = false.obs;
 
-  // Undo history selection state
   final showUndoCard = false.obs;
-  final undoTurns = <Map<String, dynamic>>[].obs;
+  final undoTurns    = <Map<String, dynamic>>[].obs;
 
   @override
   void onInit() {
     super.onInit();
-    _loadConversations();
+    // 连接就绪后自动加载会话列表
+    ever(_remote.isConnected, (connected) {
+      if (connected) _loadConversations();
+    });
+    if (_remote.isConnected.value) _loadConversations();
   }
 
   Future<void> _loadConversations() async {
+    if (isLoadingConversations.value) return;
+    isLoadingConversations.value = true;
     try {
-      final list = await backendService.getConversations();
+      final page = await _remote.getConversations(offset: 0, limit: _pageSize);
+      final list = (page['items'] as List).cast<Map<String, dynamic>>();
       conversations.value = list;
-      // Auto-load the most recent if none loaded yet
+      hasMoreConversations.value = page['hasMore'] as bool? ?? false;
       if (currentConversationId.value == null && list.isNotEmpty) {
         await loadConversation(list.first['id'] as String);
       }
     } catch (_) {
-      // Not connected yet — user will configure settings
+    } finally {
+      isLoadingConversations.value = false;
     }
   }
 
-  Future<void> refreshConversations() async {
+  Future<void> refreshConversations() async => _loadConversations();
+
+  Future<void> loadMoreConversations() async {
+    if (isLoadingConversations.value || !hasMoreConversations.value) return;
+    isLoadingConversations.value = true;
     try {
-      conversations.value = await backendService.getConversations();
-    } catch (_) {}
+      final page = await _remote.getConversations(
+        offset: conversations.length,
+        limit:  _pageSize,
+      );
+      final list = (page['items'] as List).cast<Map<String, dynamic>>();
+      conversations.addAll(list);
+      hasMoreConversations.value = page['hasMore'] as bool? ?? false;
+    } catch (_) {
+    } finally {
+      isLoadingConversations.value = false;
+    }
   }
 
   Future<void> sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
+    final now = DateTime.now();
     final userMsg = Message(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: now.millisecondsSinceEpoch.toString(),
       role: 'user',
       content: text,
-      createdAt: DateTime.now(),
+      createdAt: now,
     );
     messages.add(userMsg);
+
+    // 占位 assistant 消息,流式增量直接追加到它的 content。
+    final placeholderId = 'pending_${now.millisecondsSinceEpoch}';
+    messages.add(Message(
+      id: placeholderId,
+      role: 'assistant',
+      content: '',
+      createdAt: now,
+    ));
     isLoading.value = true;
 
+    void appendDelta(String delta) {
+      final idx = messages.indexWhere((m) => m.id == placeholderId);
+      if (idx == -1) return;
+      messages[idx] = messages[idx].copyWith(
+        content: messages[idx].content + delta,
+      );
+    }
+
     try {
-      final result = await backendService.sendMessage(
+      final result = await _remote.sendMessage(
         text,
         conversationId: currentConversationId.value,
+        onChunk: appendDelta,
       );
       currentConversationId.value = result['conversationId'] as String?;
 
-      final aiMsg = Message(
-        id: result['turnId'] as String? ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      final screenshot = result['screenshotBase64'] as String?;
+      if (screenshot != null) latestScreenshot.value = screenshot;
+
+      // 用服务端权威结果替换占位消息(覆盖中间拼出来的文本,补齐 turnId/截图)。
+      final idx = messages.indexWhere((m) => m.id == placeholderId);
+      final finalMsg = Message(
+        id: result['turnId'] as String? ?? placeholderId,
         role: 'assistant',
         content: result['reply'] as String? ?? '',
-        screenshotBase64: result['screenshotBase64'] as String?,
+        screenshotBase64: screenshot,
         turnId: result['turnId'] as String?,
         createdAt: DateTime.now(),
       );
-      messages.add(aiMsg);
-
-      if (aiMsg.screenshotBase64 != null) {
-        latestScreenshot.value = aiMsg.screenshotBase64;
+      if (idx != -1) {
+        messages[idx] = finalMsg;
+      } else {
+        messages.add(finalMsg);
       }
+      // 新对话首条消息后刷新列表标题
+      if (currentConversationId.value != null) refreshConversations();
     } catch (e) {
-      messages.add(Message(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
+      final idx = messages.indexWhere((m) => m.id == placeholderId);
+      final errMsg = Message(
+        id: placeholderId,
         role: 'assistant',
         content: '错误: $e',
         createdAt: DateTime.now(),
-      ));
+      );
+      if (idx != -1) {
+        messages[idx] = errMsg;
+      } else {
+        messages.add(errMsg);
+      }
     } finally {
       isLoading.value = false;
     }
@@ -90,8 +145,7 @@ class ChatController extends GetxController {
     final id = currentConversationId.value;
     if (id == null) return;
     try {
-      final turns = await backendService.getTurns(id);
-      undoTurns.value = turns;
+      undoTurns.value = await _remote.getTurns(id);
       showUndoCard.value = true;
     } catch (e) {
       Get.snackbar('错误', '加载历史失败: $e');
@@ -102,21 +156,16 @@ class ChatController extends GetxController {
     final id = currentConversationId.value;
     if (id == null) return;
     try {
-      await backendService.rollback(id, targetTurnId);
-      // Remove messages after the target turn
+      await _remote.rollback(id, targetTurnId);
       final idx = messages.indexWhere((m) => m.turnId == targetTurnId);
-      if (idx != -1) {
-        messages.removeRange(idx + 1, messages.length);
-      }
+      if (idx != -1) messages.removeRange(idx + 1, messages.length);
       showUndoCard.value = false;
     } catch (e) {
       Get.snackbar('错误', '回退失败: $e');
     }
   }
 
-  void dismissUndoCard() {
-    showUndoCard.value = false;
-  }
+  void dismissUndoCard() => showUndoCard.value = false;
 
   void startNewConversation() {
     currentConversationId.value = null;
@@ -125,17 +174,10 @@ class ChatController extends GetxController {
     showUndoCard.value = false;
   }
 
-  Future<void> fetchScreenshot() async {
-    try {
-      final shot = await backendService.getScreenshot();
-      if (shot != null) latestScreenshot.value = shot;
-    } catch (_) {}
-  }
-
   Future<void> loadConversation(String id) async {
     isLoading.value = true;
     try {
-      final conv = await backendService.getConversation(id);
+      final conv = await _remote.getConversation(id);
       currentConversationId.value = id;
       final turns = (conv['turns'] as List<dynamic>).cast<Map<String, dynamic>>();
       messages.value = turns.expand((t) => [
@@ -156,10 +198,9 @@ class ChatController extends GetxController {
         ),
       ]).toList();
 
-      final withScreenshots = messages.where((m) => m.screenshotBase64 != null);
-      latestScreenshot.value = withScreenshots.isNotEmpty
-          ? withScreenshots.last.screenshotBase64
-          : null;
+      final withShots = messages.where((m) => m.screenshotBase64 != null);
+      latestScreenshot.value =
+          withShots.isNotEmpty ? withShots.last.screenshotBase64 : null;
     } catch (e) {
       Get.snackbar('错误', '加载会话失败: $e');
     } finally {
